@@ -39,19 +39,39 @@ export function AuthProvider({ children }) {
     await account.create(ID.unique(), email, password, details.fullName)
     await account.createEmailPasswordSession(email, password)
     const u = await account.get()
+    setUser(u)
 
-    let photoId = null
-    if (photoFile) {
-      const f = await storage.createFile(PHOTOS_BUCKET, ID.unique(), photoFile)
-      photoId = f.$id
-    }
-
-    const doc = await databases.createDocument(
+    let doc = await databases.createDocument(
       DB_ID, STUDENTS_COL, u.$id,
-      { ...details, email, photoId },
+      { ...details, email },
       [Permission.read(Role.user(u.$id)), Permission.update(Role.user(u.$id))]
     )
-    setUser(u)
+    setProfile(doc)
+
+    if (photoFile) {
+      const photoId = await uploadPhoto(u.$id, photoFile)
+      doc = await databases.updateDocument(DB_ID, STUDENTS_COL, u.$id, { photoId })
+      setProfile(doc)
+    }
+  }
+
+   const updateProfile = async (details, photoFile) => {
+    let photoId
+    if (photoFile) {
+      photoId = await uploadPhoto(user.$id, photoFile)
+      if (profile?.photoId) storage.deleteFile(PHOTOS_BUCKET, profile.photoId).catch(() => {})
+    }
+
+    const data = { ...details, ...(photoId && { photoId }) }
+
+    const doc = profile
+      ? await databases.updateDocument(DB_ID, STUDENTS_COL, user.$id, data)
+      : await databases.createDocument(
+          DB_ID, STUDENTS_COL, user.$id,
+          { ...data, email: user.email },
+          [Permission.read(Role.user(user.$id)), Permission.update(Role.user(user.$id))]
+        )
+
     setProfile(doc)
   }
 
@@ -67,10 +87,20 @@ export function AuthProvider({ children }) {
     setUser(null)
     setProfile(null)
   }
+  
+  const photoPerms = (uid) => [
+  Permission.read(Role.any()),       // so <img> tags can load it (and the teacher portal can too)
+  Permission.update(Role.user(uid)),
+  Permission.delete(Role.user(uid)),
+]
 
+const uploadPhoto = async (uid, file) => {
+  const f = await storage.createFile(PHOTOS_BUCKET, ID.unique(), file, photoPerms(uid))
+  return f.$id
+}
   return (
     <AuthContext.Provider
-      value={{ user, profile, loading, register, login, logout, authOpen, setAuthOpen }}
+     value={{ user, profile, loading, register, login, logout, updateProfile, authOpen, setAuthOpen }}
     >
       {children}
     </AuthContext.Provider>
